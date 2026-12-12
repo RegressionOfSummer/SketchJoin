@@ -7,6 +7,7 @@
 #include <map>
 #include <immintrin.h>
 #include <stdexcept>
+#include <random>
 #include "xis.h"
 #include "utils.h"
 #ifdef UNIX
@@ -35,6 +36,7 @@ struct Hash_table_S{
 	unsigned **Id,**Key;
 	Hash_table_S(int bucket_sum,int _hash_seed=1000){
 		n=bucket_sum;
+		hash_seed=_hash_seed;
 		Id=new unsigned*[n]();
 		for(int i=0;i<n;i++)
 			Id[i]=new unsigned[m]();
@@ -45,75 +47,50 @@ struct Hash_table_S{
 		for(int j=0;j<m;j++)
 		Id[i][j]=Key[i][j]=0;
 	}
+	// An entry is live only in the bucket H(id) mod n. After Expansion() the other copy of
+	// each entry is a stale replica, so lookups must skip matches that are not live.
+	int find(unsigned i,unsigned id)const{
+		for(int j=0;j<m;j++)
+		if(Id[i][j]==id&&Key[i][j]!=0)return j;
+		return -1;
+	}
+	int locate(unsigned i,unsigned id)const{
+		int j=SIMD_match_8_S(Id[i],id);
+		if(j>=0&&Key[i][j]==0)j=find(i,id);
+		return j;
+	}
 	bool count(unsigned id)const{
 		unsigned i=MurmurHash32(&id, 4, hash_seed)%n;
-		if(SIMD_match_8_S(Id[i],id)>=0)return 1;
-		i=MurmurHash32(&id, 4, hash_seed*2)%n;
-		if(SIMD_match_8_S(Id[i],id)>=0)return 1;
-		return 0;
+		return locate(i,id)>=0;
 	}
 	int query(unsigned id)const{
 		unsigned i=MurmurHash32(&id, 4, hash_seed)%n;
-		int j=SIMD_match_8_S(Id[i],id);
-		if(j>=0)return Key[i][j];
-		i=MurmurHash32(&id, 4, hash_seed*2)%n;
-		j=SIMD_match_8_S(Id[i],id);
+		int j=locate(i,id);
 		if(j>=0)return Key[i][j];
 		return -1;
 	}
 	void insert(unsigned id,unsigned cnt=1){
 		unsigned i=MurmurHash32(&id, 4, hash_seed)%n;
-		int j;
-		j=SIMD_match_8_S(Id[i],id);
+		int j=locate(i,id);
 		if(j>=0){
 			Key[i][j]+=cnt;
 			return;
 		}
-		i=MurmurHash32(&id, 4, hash_seed*2)%n;
-		j=SIMD_match_8_S(Id[i],id);
-		if(j>=0){
-			Key[i][j]+=cnt;
-			return;
+		for(;;){
+			i=MurmurHash32(&id, 4, hash_seed)%n;
+			for(int j=0;j<m;j++)
+			if(!solid(i,j)){
+				Id[i][j]=id;
+				Key[i][j]=cnt;
+				return;
+			}
+			Expansion();
 		}
-		for(int j=0;j<m;j++)
-		if(!solid(i,j)){
-			Id[i][j]=id;
-			Key[i][j]=cnt;
-			return;
-		}
-		i=MurmurHash32(&id, 4, hash_seed)%n;
-		for(int j=0;j<m;j++)
-		if(!solid(i,j)){
-			Id[i][j]=id;
-			Key[i][j]=cnt;
-			return;
-		}
-		moretime:Expansion();
-		i=MurmurHash32(&id, 4, hash_seed)%n;
-		for(int j=0;j<m;j++)
-		if(!solid(i,j)){
-			Id[i][j]=id;
-			Key[i][j]=cnt;
-			return;
-		}
-		i=MurmurHash32(&id, 4, hash_seed*2)%n;
-		for(int j=0;j<m;j++)
-		if(!solid(i,j)){
-			Id[i][j]=id;
-			Key[i][j]=cnt;
-			return;
-		}
-		goto moretime;
-		exit(1);
 	}
-	bool solid(unsigned i,unsigned j){
+	bool solid(unsigned i,unsigned j)const{
 		if(Key[i][j]==0)return 0;
 		unsigned id=Id[i][j];
-		unsigned ii=MurmurHash32(&id, 4, hash_seed)%n;
-		if(ii==i)return 1;
-		ii=MurmurHash32(&id, 4, hash_seed*2)%n;
-		if(ii==i)return 1;
-		return 0;
+		return MurmurHash32(&id, 4, hash_seed)%n==i;
 	}
 	void Expansion(){
 		unsigned **nwid;
@@ -169,6 +146,19 @@ public:
 		}
 		MAX_CNT = INT32_MAX;
 		MIN_CNT = INT32_MIN;
+		// Sketches built with the same seed share the same signs, as required by Join().
+		// testsum.cpp replaces these with its own shared generators.
+		std::mt19937 rng(hash_seed);
+		xi_pm1 = new Xi**[d];
+		for (int i = 0; i < d; i++)
+		{
+			xi_pm1[i] = new Xi*[counter_width[i]];
+			for (int k = 0; k < counter_width[i]; k++)
+			{
+				unsigned I1 = rng(), I2 = rng();
+				xi_pm1[i][k] = new Xi_EH3(I1, I2);
+			}
+		}
 	}
 	void InsertRange(unsigned int begin, unsigned int end){
 		
