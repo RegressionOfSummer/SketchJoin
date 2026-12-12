@@ -58,5 +58,26 @@ $ ./main -f ../dataset/CAIDA/CAIDA.dat -l 13 -m 16000 -v 3
 ```
 we use this commond to test AE and VAR by modifying memory usage. We can get result in the file `result.csv`.
 
+## Ablation of the frequent-part extension
+
+`ablation/` contains the experiment on the extension of the frequent part (extension factor, eviction after extension, and delayed extension). It needs only g++ and an x86 CPU with SSE.
+
+```bash
+$ cd ablation
+# full CAIDA traces (raw-IP pcap) can be converted to the 13-byte format of CAIDA.dat
+$ g++ -O2 -o pcap2dat ../dataset/CAIDA/pcap2dat.cpp -lz
+$ ./pcap2dat caida_130000.dat equinix-nyc.dirA.20180315-130000.UTC.anon.pcap.gz
+# Zipf(0.8) stream with 32M items over a domain of 999,858 keys
+$ g++ -O3 -std=c++17 -I../src/include gen_zipf.cpp -o gen_zipf
+$ ./gen_zipf 0.8 32000000 999858 2025 zipf_0.8.dat
+# ./run_sweep.sh <data file> <key length> <T> <memory of MP+IFP in bytes> <runs> <out.csv> [name]
+$ ./run_sweep.sh caida_130000.dat 13 400 262144 50 results/caida_minute.csv CAIDA
+$ ./run_sweep.sh zipf_0.8.dat 4 400 262144 50 results/zipf08.csv Zipf
+$ python3 plot_extension.py figures CAIDA=results/caida_minute.csv Zipf=results/zipf08.csv
+$ python3 make_table.py table_rows.tex CAIDA=results/caida_minute.csv Zipf=results/zipf08.csv
+```
+
+The options of `fp_ablation` are documented at the top of `ablation/fp_ablation.cpp`.
+
 
   
